@@ -1,0 +1,255 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUid(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-:]+$');
+    }
+
+    function isTelegramUser() {
+      return isSignedIn() && request.auth.uid.matches('^tg:[0-9]+$');
+    }
+
+    function isVerifiedOrTelegram() {
+      return isSignedIn() && (
+        isTelegramUser() ||
+        request.auth.token.email_verified == true
+      );
+    }
+
+    // Admin check driven strictly by custom token claims (role + app_id) or
+    // explicit server/console-managed /admins/{uid} allowlist docs.
+    // Never uses hardcoded emails or UIDs.
+    // Adjust the app_id allowlist below to match your Worker claim if needed.
+    function hasAdminClaim() {
+      return isSignedIn()
+        && ('role' in request.auth.token)
+        && request.auth.token.role == 'admin'
+        && (
+          !('app_id' in request.auth.token)
+          || request.auth.token.app_id in ['radattend', 'radsafe']
+        );
+    }
+
+    function isAdminDoc() {
+      return isVerifiedOrTelegram()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isAdmin() {
+      return hasAdminClaim() || isAdminDoc();
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidVenue(venue) {
+      return venue is map
+        && venue.keys().hasAll(['lat', 'lng', 'radius_m', 'accuracy_threshold_m'])
+        && venue.keys().hasOnly(['lat', 'lng', 'radius_m', 'accuracy_threshold_m'])
+        && (venue.lat == null || (venue.lat is number && venue.lat >= -90 && venue.lat <= 90))
+        && (venue.lng == null || (venue.lng is number && venue.lng >= -180 && venue.lng <= 180))
+        && venue.radius_m is number && venue.radius_m >= 10 && venue.radius_m <= 5000
+        && venue.accuracy_threshold_m is number && venue.accuracy_threshold_m >= 10 && venue.accuracy_threshold_m <= 1000;
+    }
+
+    function isValidWindow(win) {
+      return win is map
+        && win.keys().hasAll(['opens_at', 'late_after_min', 'closes_at'])
+        && win.keys().hasOnly(['opens_at', 'late_after_min', 'closes_at'])
+        && win.opens_at is string && win.opens_at.size() <= 64
+        && win.closes_at is string && win.closes_at.size() <= 64
+        && win.late_after_min is number && win.late_after_min >= 0 && win.late_after_min <= 720;
+    }
+
+    function isValidMeeting(data) {
+      return data.keys().hasAll([
+          'title', 'room', 'timezone', 'checkin_mode',
+          'rotation_enabled', 'rotation_interval_sec', 'rotation_grace_sec',
+          'venue', 'window', 'require_checkout', 'status',
+          'created_by', 'created_at', 'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'title', 'room', 'timezone', 'checkin_mode',
+          'rotation_enabled', 'rotation_interval_sec', 'rotation_grace_sec',
+          'venue', 'window', 'require_checkout', 'status',
+          'created_by', 'created_at', 'updated_at'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.room is string && data.room.size() <= 120
+        && data.timezone == 'Asia/Phnom_Penh'
+        && data.checkin_mode in ['basic_link', 'rotating_link', 'code', 'location', 'qr_strict']
+        && data.rotation_enabled is bool
+        && data.rotation_interval_sec is number && data.rotation_interval_sec >= 0 && data.rotation_interval_sec <= 3600
+        && data.rotation_grace_sec is number && data.rotation_grace_sec >= 0 && data.rotation_grace_sec <= 300
+        && isValidVenue(data.venue)
+        && isValidWindow(data.window)
+        && data.require_checkout is bool
+        && data.status in ['draft', 'active', 'closed']
+        && isValidUid(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidAttendance(data, pathUid) {
+      return data.keys().hasAll([
+          'uid', 'telegram_id', 'display_name', 'username',
+          'checked_in_at', 'checked_out_at', 'updated_at',
+          'status', 'mode_used', 'distance_m', 'accuracy_m',
+          'notes', 'verification_proof'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'telegram_id', 'display_name', 'username',
+          'checked_in_at', 'checked_out_at', 'updated_at',
+          'status', 'mode_used', 'distance_m', 'accuracy_m',
+          'notes', 'verification_proof'
+        ])
+        && isValidUid(data.uid) && data.uid == pathUid
+        && data.telegram_id is string && data.telegram_id.size() <= 64
+        && data.display_name is string && data.display_name.size() >= 1 && data.display_name.size() <= 120
+        && data.username is string && data.username.size() <= 64
+        && data.checked_in_at is timestamp
+        && (data.checked_out_at == null || data.checked_out_at is timestamp)
+        && data.updated_at is timestamp
+        && data.status in ['present', 'late', 'needs_review', 'excused']
+        && data.mode_used in ['basic_link', 'rotating_link', 'code', 'location', 'qr_strict', 'manual']
+        && (data.distance_m == null || (data.distance_m is number && data.distance_m >= 0 && data.distance_m <= 25000000))
+        && (data.accuracy_m == null || (data.accuracy_m is number && data.accuracy_m >= 0 && data.accuracy_m <= 100000))
+        && data.notes is string && data.notes.size() <= 500
+        && data.verification_proof is string && data.verification_proof.size() <= 128;
+    }
+
+    // -------------------------------------------------------------------------
+    // /admins/{uid} — Self-read only; managed strictly outside client SDK
+    // -------------------------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isValidUid(uid) && isSignedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /meetings/{meetingId}
+    // -------------------------------------------------------------------------
+    match /meetings/{meetingId} {
+      // Single-doc read allowed for signed-in attendees opening a direct meeting link/QR.
+      // No PII is stored in meeting documents.
+      allow get: if isValidId(meetingId) && isSignedIn();
+      // Only organizers/admins may enumerate meetings.
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn()
+        && isValidId(meetingId)
+        && isValidMeeting(incoming())
+        && incoming().created_by == request.auth.uid
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(meetingId)
+        && isValidMeeting(incoming())
+        && incoming().created_by == existing().created_by
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'room', 'checkin_mode',
+          'rotation_enabled', 'rotation_interval_sec', 'rotation_grace_sec',
+          'venue', 'window', 'require_checkout', 'status', 'updated_at'
+        ])
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(meetingId) && isAdmin();
+
+      // -----------------------------------------------------------------------
+      // /meetings/{meetingId}/attendance/{uid}
+      // -----------------------------------------------------------------------
+      match /attendance/{uid} {
+        allow get: if isValidId(meetingId)
+          && isValidUid(uid)
+          && isSignedIn()
+          && (request.auth.uid == uid || isAdmin());
+
+        allow list: if isSignedIn()
+          && (resource.data.uid == request.auth.uid || isAdmin());
+
+        allow create: if isSignedIn()
+          && isValidId(meetingId)
+          && isValidUid(uid)
+          && isValidAttendance(incoming(), uid)
+          && incoming().checked_in_at == request.time
+          && incoming().updated_at == request.time
+          && exists(/databases/$(database)/documents/meetings/$(meetingId))
+          && (
+            // Tier 1: Organizer manual entry / override
+            isAdmin()
+            // Tier 2: Attendee self check-in on an active meeting
+            || (
+              isVerifiedOrTelegram()
+              && request.auth.uid == uid
+              && incoming().checked_out_at == null
+              && incoming().status in ['present', 'late', 'needs_review']
+              && incoming().mode_used != 'manual'
+              && get(/databases/$(database)/documents/meetings/$(meetingId)).data.status == 'active'
+            )
+          );
+
+        allow update: if isSignedIn()
+          && isValidId(meetingId)
+          && isValidUid(uid)
+          && isValidAttendance(incoming(), uid)
+          && incoming().uid == existing().uid
+          && incoming().checked_in_at == existing().checked_in_at
+          && incoming().updated_at == request.time
+          && (
+            // Tier 1: Admin approve/override/note edit
+            (
+              isAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'display_name', 'username', 'telegram_id',
+                'status', 'mode_used', 'distance_m', 'accuracy_m',
+                'notes', 'checked_out_at', 'updated_at'
+              ])
+            )
+            // Tier 2: Attendee one-time self check-out
+            || (
+              isVerifiedOrTelegram()
+              && request.auth.uid == uid
+              && existing().checked_out_at == null
+              && incoming().checked_out_at == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'checked_out_at', 'updated_at'
+              ])
+            )
+          );
+
+        allow delete: if isSignedIn() && isValidId(meetingId) && isValidUid(uid) && isAdmin();
+      }
+    }
+  }
+}

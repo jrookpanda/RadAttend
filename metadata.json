@@ -1,0 +1,6 @@
+{
+  "name": "RadAttend",
+  "description": "Mobile-first onsite meeting attendance console with Telegram custom-token auth, server-verified rotating links, geofencing, and live Firestore tracking.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,218 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Explicit organizer/admin allowlist record keyed by Firebase UID for secondary Google Sign-In admin provisioning alongside Telegram custom claims.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-:]+$",
+          "description": "Firebase Auth UID granted admin privileges."
+        },
+        "display_name": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional human-readable organizer label."
+        },
+        "added_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid"]
+    },
+    "Meeting": {
+      "title": "Meeting",
+      "description": "Onsite meeting configuration including check-in mode, optional link rotation, geofence boundary, schedule window, and checkout requirement.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Meeting title shown to organizers and attendees."
+        },
+        "room": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Venue or room label."
+        },
+        "timezone": {
+          "type": "string",
+          "enum": ["Asia/Phnom_Penh"],
+          "description": "Canonical meeting timezone (UTC+7)."
+        },
+        "checkin_mode": {
+          "type": "string",
+          "enum": ["basic_link", "rotating_link", "code", "location", "qr_strict"],
+          "description": "Check-in verification tier for this meeting."
+        },
+        "rotation_enabled": {
+          "type": "boolean",
+          "description": "Whether time-bucketed server-verified token rotation is active."
+        },
+        "rotation_interval_sec": {
+          "type": "number",
+          "description": "Rotation epoch interval in seconds (0 when disabled, otherwise 15 to 3600)."
+        },
+        "rotation_grace_sec": {
+          "type": "number",
+          "description": "Clock-skew grace window in seconds (0 to 300)."
+        },
+        "venue": {
+          "type": "object",
+          "description": "Geofence center coordinates, allowed radius in meters, and GPS accuracy threshold."
+        },
+        "window": {
+          "type": "object",
+          "description": "Check-in opens_at ISO string, late_after_min number, and closes_at ISO string."
+        },
+        "require_checkout": {
+          "type": "boolean",
+          "description": "Independent toggle enabling attendee check-out timestamps."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "active", "closed"],
+          "description": "Lifecycle state of the meeting."
+        },
+        "created_by": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-:]+$",
+          "description": "Immutable Firebase UID of the creating admin."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": [
+        "title",
+        "room",
+        "timezone",
+        "checkin_mode",
+        "rotation_enabled",
+        "rotation_interval_sec",
+        "rotation_grace_sec",
+        "venue",
+        "window",
+        "require_checkout",
+        "status",
+        "created_by",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Idempotent attendance receipt keyed by attendee Firebase UID inside a meeting subcollection.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-:]+$",
+          "description": "Firebase UID of the attendee (e.g. tg:123456789)."
+        },
+        "telegram_id": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Numeric Telegram user ID when authenticated via Telegram."
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Attendee display name."
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional Telegram username without leading @."
+        },
+        "checked_in_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp of initial check-in."
+        },
+        "checked_out_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp of check-out."
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of most recent update."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["present", "late", "needs_review", "excused"],
+          "description": "Attendance classification status."
+        },
+        "mode_used": {
+          "type": "string",
+          "enum": ["basic_link", "rotating_link", "code", "location", "qr_strict", "manual"],
+          "description": "Check-in mode used to record attendance."
+        },
+        "distance_m": {
+          "type": "number",
+          "description": "Computed distance from meeting venue in meters, or null."
+        },
+        "accuracy_m": {
+          "type": "number",
+          "description": "Reported GPS accuracy radius in meters, or null."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Reviewer notes or automatic geofence/late flag reason."
+        },
+        "verification_proof": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Server-issued HMAC verification receipt identifier."
+        }
+      },
+      "required": [
+        "uid",
+        "telegram_id",
+        "display_name",
+        "username",
+        "checked_in_at",
+        "checked_out_at",
+        "updated_at",
+        "status",
+        "mode_used",
+        "distance_m",
+        "accuracy_m",
+        "notes",
+        "verification_proof"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Read-only admin allowlist documents checked by Firestore rules and UI role hydration."
+    },
+    "/meetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/Meeting" },
+      "description": "Meeting documents created and managed by admins; single-document get allowed for signed-in attendees opening a meeting link."
+    },
+    "/meetings/{meetingId}/attendance/{uid}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Idempotent attendance records keyed by attendee UID. Attendees can read/create/checkout only their own receipt; admins have full roster access and override controls."
+    }
+  }
+}
